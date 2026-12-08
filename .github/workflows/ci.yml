@@ -1,9 +1,9 @@
-name: CI Gate
+name: Ledger CI
 
 on:
-  push:
-    branches: [main]
   pull_request:
+    branches: [main]
+  push:
     branches: [main]
 
 jobs:
@@ -13,5 +13,21 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v7
 
-      - name: Register CI gate
-        run: echo "CI gate registered!"
+      - name: Stage 1 - Run CI Quality Gate
+        run: |
+          chmod +x scripts/check_ledger.sh
+          ./scripts/check_ledger.sh
+
+      - name: Stage 2 - Generate Payment Ledger Audit Report
+        run: |
+          chmod +x scripts/generate_ledger.sh
+          ./scripts/generate_ledger.sh batches > REPORT.md
+          cat REPORT.md
+          cat REPORT.md >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Stage 3 - Upload Report Artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: payment-ledger-report
+          path: REPORT.md
+
