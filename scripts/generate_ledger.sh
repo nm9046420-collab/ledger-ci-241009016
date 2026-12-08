@@ -3,6 +3,7 @@ set -euo pipefail
 
 maintainer_id="241009016"
 high_value_limit=800
+
 target_dir="${1:-batches}"
 
 csv_files=("$target_dir"/*.csv)
