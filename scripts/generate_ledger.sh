@@ -6,7 +6,19 @@ high_value_limit=800
 
 target_dir="${1:-batches}"
 
+if [[ ! -d "$target_dir" ]]; then
+  echo "Error: directory '$target_dir' does not exist" >&2
+  exit 1
+fi
+
+shopt -s nullglob
 csv_files=("$target_dir"/*.csv)
+shopt -u nullglob
+
+if (( ${#csv_files[@]} == 0 )); then
+  echo "Error: no .csv files found in '$target_dir'" >&2
+  exit 1
+fi
 
 total_tx=0
 approved_volume=0
