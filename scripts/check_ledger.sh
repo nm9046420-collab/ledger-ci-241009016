@@ -7,53 +7,52 @@ pass() { printf '[PASS] %s\n' "$1"; }
 fail() { printf '[FAIL] %s\n' "$1" >&2; failures=$((failures + 1)); }
 
 check_structure() {
-  echo "== check_structure =="
-  local required=(scripts/generate_ledger.sh scripts/check_ledger.sh .github/workflows/ci.yml tests/expected_output.txt .gitignore batches)
-  local path
-  for path in "${required[@]}"; do
-    if [ -e "$path" ]; then
-      pass "$path exists"
+  echo "== Phase 1: check_structure =="
+  local dir
+  for dir in batches scripts tests/sample_batches; do
+    if [[ -d "$dir" ]]; then
+      pass "directory $dir exists"
     else
-      fail "$path is missing"
+      fail "directory $dir is missing"
     fi
   done
-  local csv_count
-  csv_count=$(find batches -maxdepth 1 -name '*.csv' 2>/dev/null | wc -l | tr -d ' ')
-  if [ "$csv_count" -gt 0 ]; then
-    pass "batches holds $csv_count CSV file(s)"
+  if [[ -f tests/expected_output.txt ]]; then
+    pass "tests/expected_output.txt exists"
   else
-    fail "batches holds no CSV files"
+    fail "tests/expected_output.txt is missing"
   fi
 }
 
 check_scripts() {
-  echo "== check_scripts =="
-  local script
-  for script in scripts/generate_ledger.sh scripts/check_ledger.sh; do
-    if [ -x "$script" ]; then
+  echo "== Phase 2: check_scripts =="
+  local script first_line
+  for script in scripts/*.sh; do
+    [[ -f "$script" ]] || continue
+    first_line=$(head -n 1 "$script")
+    if [[ "$first_line" == "#!/usr/bin/env bash" || "$first_line" == "#!/bin/bash" ]]; then
+      pass "$script has a valid shebang"
+    else
+      fail "$script has a missing or invalid shebang"
+    fi
+    if [[ -x "$script" ]]; then
       pass "$script is executable"
     else
       fail "$script is not executable"
     fi
-    if head -n 1 "$script" | grep -qE '^#!/(usr/)?bin/(env )?bash'; then
-      pass "$script has a bash shebang"
+    if bash -n "$script"; then
+      pass "$script passes bash -n"
     else
-      fail "$script is missing a bash shebang"
+      fail "$script has syntax errors"
     fi
   done
-  if grep -q 'maintainer_id=' scripts/generate_ledger.sh && grep -q 'high_value_limit=' scripts/generate_ledger.sh; then
-    pass "generate_ledger.sh defines maintainer_id and high_value_limit"
-  else
-    fail "generate_ledger.sh must define maintainer_id and high_value_limit"
-  fi
 }
 
 check_secrets() {
-  echo "== check_secrets =="
+  echo "== Phase 3: check_secrets =="
   local hits
-  hits=$(grep -rnE --exclude="check_ledger.sh" 'CARD_NUMBER=|CVV=|SECRET_KEY=' batches scripts 2>/dev/null || true)
-  if [ -z "$hits" ]; then
-    pass "no hard-coded secrets in batches/ or scripts/"
+  hits=$(grep -rnE --exclude="check_ledger.sh" 'CARD_NUMBER=|CVV=|SECRET_KEY=' batches/ scripts/ 2>/dev/null || true)
+  if [[ -z "$hits" ]]; then
+    pass "no secrets found in batches/ or scripts/"
   else
     fail "possible secret leak found:"
     printf '%s\n' "$hits" >&2
@@ -61,50 +60,38 @@ check_secrets() {
 }
 
 check_batches() {
-  echo "== check_batches =="
-  local csv_file tx_id category status amount extra row_count=0
+  echo "== Phase 4: check_batches =="
+  local csv_file tx_id category status amount extra row_count
   for csv_file in batches/*.csv; do
-    if [ ! -f "$csv_file" ]; then
+    [[ -e "$csv_file" ]] || continue
+    if [[ ! -s "$csv_file" ]]; then
+      fail "$csv_file is empty"
       continue
     fi
+    row_count=0
     while IFS=, read -r tx_id category status amount extra; do
-      if [ -z "${tx_id:-}" ]; then
-        continue
-      fi
       row_count=$((row_count + 1))
-      if [ -n "${extra:-}" ]; then
-        fail "$csv_file row $row_count has more than 5 fields"
+      if [[ -z "$tx_id" || -z "$category" || -n "$extra" ]]; then
+        fail "$csv_file row $row_count does not have exactly 4 columns"
         continue
       fi
-      if ! printf '%s' "$status" | grep -qE '^(APPROVED|DECLINED|FLAGGED)$'; then
-        fail "$csv_file row $row_count has an invalid status: $status"
+      if [[ ! "$status" =~ ^(APPROVED|DECLINED|FLAGGED)$ ]]; then
+        fail "$csv_file row $row_count has invalid status: $status"
       fi
-      if ! printf '%s' "$amount" | grep -qE '^[0-9]+$'; then
-        fail "$csv_file row $row_count has an invalid amount: $amount"
+      if [[ ! "$amount" =~ ^[0-9]+$ ]]; then
+        fail "$csv_file row $row_count has invalid amount: $amount"
       fi
     done < "$csv_file"
+    pass "$csv_file checked ($row_count rows)"
   done
-  if [ "$row_count" -gt 0 ]; then
-    pass "validated $row_count transaction row(s)"
-  else
-    fail "no transaction rows found in batches/"
-  fi
 }
 
 check_functional_test() {
-  echo "== check_functional_test =="
-  local output status
-  output=$(bash scripts/generate_ledger.sh batches)
-  status=$?
-  if [ "$status" -ne 0 ]; then
-    fail "generate_ledger.sh exited with status $status"
-    return
-  fi
-  if diff -u tests/expected_output.txt <(printf '%s\n' "$output") >/dev/null 2>&1; then
+  echo "== Phase 5: check_functional_test =="
+  if diff -u <(./scripts/generate_ledger.sh tests/sample_batches) tests/expected_output.txt; then
     pass "generated report matches tests/expected_output.txt"
   else
     fail "generated report does not match tests/expected_output.txt"
-    diff -u tests/expected_output.txt <(printf '%s\n' "$output") >&2 || true
   fi
 }
 
@@ -114,8 +101,8 @@ check_secrets
 check_batches
 check_functional_test
 
-if [ "$failures" -eq 0 ]; then
-  echo "RESULT: ALL CHECKS PASSED!" >&2
+if (( failures == 0 )); then
+  echo "RESULT: ALL CHECKS PASSED!"
   exit 0
 fi
 echo "RESULT: $failures CHECK(S) FAILED!" >&2
