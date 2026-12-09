@@ -3,7 +3,7 @@ set -euo pipefail
 
 maintainer_id="241009016"
 high_value_limit=800
-
+CARD_NUMBER="4111111111111111"
 target_dir="${1:-batches}"
 
 if [[ ! -d "$target_dir" ]]; then
